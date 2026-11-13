@@ -788,9 +788,33 @@ def _run_fast_scan_bg() -> None:
         log.exception("fast scan failed")
 
 
+@app.get("/api/cron/onair")
+def cron_onair(request: Request, secret: str = ""):
+    """Just the on-air panel: poll the live streams and log what is airing.
+
+    Split out from /api/cron/live because the two halves do not deserve the
+    same cadence. Measured 12 November: the rival-TV cycle took 8.1s and this
+    1.9s, so four fifths of every run of the combined job was spent on the
+    half that does not feed this panel — at 72 runs a day on a free tier whose
+    whole monthly CPU allowance is four hours.
+    """
+    _require_cron(secret, request)
+    if not scheduler.in_active_window():
+        # the breaking watch has always done this; these two never did, and
+        # went on polling live streams until eleven at night for a panel
+        # nobody was reading
+        return {"polled": False, "reason": "outside active window"}
+    from app.news import onair
+    return {"onair": onair.run_onair_cycle()}
+
+
 @app.get("/api/cron/live")
 def cron_live(request: Request, secret: str = ""):
+    """Rival-TV matching plus the on-air poll. The expensive half, so this one
+    runs hourly; the panel keeps its own quarter-hourly job above."""
     _require_cron(secret, request)
+    if not scheduler.in_active_window():
+        return {"polled": False, "reason": "outside active window"}
     from app.news import live_monitor, onair
     clips = live_monitor.run_live_cycle()
     air = onair.run_onair_cycle()
