@@ -316,13 +316,20 @@ def guest_request(request: Request, tasks: BackgroundTasks, payload: dict = Body
 
 
 @app.post("/api/guest/verify")
-def guest_verify(request: Request, payload: dict = Body(...)):
+def guest_verify(request: Request, tasks: BackgroundTasks, payload: dict = Body(...)):
     try:
         visitor = guest.verify_code(payload.get("email", ""), payload.get("code", ""),
                                     request.headers.get("user-agent", ""),
                                     alerts=bool(payload.get("alerts")))
     except guest.GuestError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    # A correct code is the strongest "a real person is about to look at this"
+    # signal the app gets, and it is seconds ahead of them landing. Warming on
+    # "/" alone could never cover them: the gate answers "/" with the landing
+    # page for anyone without a session, so the dashboard route is not reached
+    # until they already have one. Bots cannot reach this, which is why the
+    # warm hangs off here rather than off the public landing page.
+    tasks.add_task(ingest.warm_on_visit)
     resp = JSONResponse({"ok": True, "name": visitor.get("name", "")})
     resp.set_cookie(guest.COOKIE, guest.make_token(visitor["email"], visitor.get("name", "")),
                     max_age=guest.SESSION_MINUTES * 60, httponly=True, samesite="lax",
