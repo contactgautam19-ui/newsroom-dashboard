@@ -45,6 +45,94 @@ def last_cycle_at() -> str | None:
         return None
 
 
+def _age_minutes(iso: str | None) -> float:
+    """How long ago, in minutes. A missing or unreadable stamp is "forever",
+    so a panel that has never run is always treated as needing a run."""
+    if not iso:
+        return float("inf")
+    try:
+        when = datetime.fromisoformat(str(iso))
+    except (ValueError, TypeError):
+        return float("inf")
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - when).total_seconds() / 60
+
+
+def warm_on_visit() -> dict:
+    """Freshen whatever has gone stale, because somebody just arrived.
+
+    The desk used to be kept current by scheduled jobs, which cost exactly as
+    much at three in the morning with nobody watching as they do mid-demo —
+    and that is what emptied a month's CPU allowance in twelve days. Nothing
+    here runs on a clock. A visitor opening the dashboard is the trigger, so
+    an empty room costs nothing at all.
+
+    Each panel carries its own budget rather than sharing one, because they
+    cost wildly different amounts: the on-air poll is about three seconds and
+    can run most visits, while the rival-TV poll is forty and gets rate-
+    limited by YouTube into returning 404 for everything if it is called too
+    often — which is exactly what happened on 16 November when it was running
+    every fifteen minutes.
+
+    Runs off the request path, so the page never waits for any of it.
+    """
+    global _RUNNING
+    if _RUNNING:
+        return {"ok": True, "skipped": "already warming"}
+    _RUNNING = True
+    did: dict = {}
+    try:
+        # the board itself: the thing a visitor looks at first
+        if _age_minutes(last_cycle_at()) > 20:
+            try:
+                r = run_ingest_cycle(manual=False)
+                did["board"] = {"stories": r.get("stories"), "new": r.get("new_stories")}
+            except Exception as exc:
+                did["board"] = {"error": str(exc)[:120]}
+
+        from app.news import fastlane, live_monitor, onair
+
+        # breaking lane — also carries tracked-story checks and auto-tracking,
+        # so skipping it quietly stops the tracking panel too
+        try:
+            with db.connect() as con:
+                last = con.execute(
+                    "SELECT MAX(last_seen) m FROM fast_signals").fetchone()["m"]
+            if _age_minutes(last) > 30:
+                r = fastlane.run_fast_scan(promote=True)
+                did["breaking"] = {"raised": r.get("raised"),
+                                   "promoted": r.get("promoted"),
+                                   "tracking": r.get("tracking"),
+                                   "auto_track": r.get("auto_track")}
+        except Exception as exc:
+            did["breaking"] = {"error": str(exc)[:120]}
+
+        # what rivals are airing this hour — cheap, so a short budget
+        try:
+            with db.connect() as con:
+                last = con.execute(
+                    "SELECT MAX(last_seen) m FROM live_onair").fetchone()["m"]
+            if _age_minutes(last) > 30:
+                did["onair"] = onair.run_onair_cycle()
+        except Exception as exc:
+            did["onair"] = {"error": str(exc)[:120]}
+
+        # the expensive, rate-limited one: hours, not minutes
+        try:
+            with db.connect() as con:
+                last = con.execute(
+                    "SELECT MAX(fetched_at) m FROM live_coverage").fetchone()["m"]
+            if _age_minutes(last) > 180:
+                live_monitor.run_live_cycle()
+                did["rivals"] = live_monitor.LAST_POLL.get("clips_in_window")
+        except Exception as exc:
+            did["rivals"] = {"error": str(exc)[:120]}
+    finally:
+        _RUNNING = False
+    return {"ok": True, "warmed": did or "everything was fresh"}
+
+
 def warm_if_stale(minutes: int = 10) -> dict:
     """Run a cycle only if the board is older than `minutes`.
 

@@ -1331,7 +1331,14 @@ async def sim_spike():
 
 
 @app.get("/", response_class=HTMLResponse)
-def index():
+def index(tasks: BackgroundTasks):
+    # Warm the board when somebody actually arrives, rather than on a clock
+    # that keeps running against an empty room. A scheduled refresh costs the
+    # same at 3am with nobody watching as it does mid-demo; this costs nothing
+    # until there is a reader, which is what makes the free tier's four CPU
+    # hours a month survivable. Runs in the background and skips itself if the
+    # board is already fresh, so the page is never held up by it.
+    tasks.add_task(ingest.warm_on_visit)
     html = (config.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     # Cache-bust the JS. On Vercel, deployed file mtimes are reset to a fixed
     # epoch, so mtime-based stamps never change between deploys and browsers
