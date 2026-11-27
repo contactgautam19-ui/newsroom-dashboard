@@ -236,3 +236,62 @@ if __name__ == "__main__":
                 failures += 1
                 print(f"  FAIL {name}: {exc}")
     raise SystemExit(failures)
+
+
+# --- the envelope TwtAPI actually sends --------------------------------
+# On 27 November the X desk was found 21 days stale: every refresh spent its
+# quota and imported nothing. The vendor had moved the tweets into the raw X
+# GraphQL search envelope and left `_normalized.tweets` present but empty —
+# and the extractor, testing only that the key was a list, took that branch
+# and returned zero while the real tweets sat untouched below it.
+_GRAPHQL_ENVELOPE = {
+    "_normalized": {"tweets": []},          # present, empty: the trap
+    "data": {"search_by_raw_query": {"search_timeline": {"timeline": {
+        "instructions": [{"type": "TimelineAddEntries", "entries": [
+            {"entryId": "tweet-1", "content": {
+                "__typename": "TimelineTimelineItem",
+                "itemContent": {"__typename": "TimelineTweet", "tweet_results": {
+                    "result": {
+                        "__typename": "Tweet", "rest_id": "1",
+                        "legacy": {"full_text": "News Alert! MPs have rights",
+                                   "created_at": "Fri Nov 27 08:00:46 +0000 2026"},
+                        "core": {"user_results": {"result": {
+                            "core": {"screen_name": "PTI_News"},
+                            "avatar": {"image_url": "https://img/p.jpg"}}}},
+                    }}}}},
+            {"entryId": "cursor-bottom", "content": {
+                "__typename": "TimelineTimelineCursor"}},   # must be skipped
+        ]}]}}}},
+}
+
+
+def test_the_raw_graphql_envelope_is_parsed():
+    from app.x.twtapi_provider import TwtAPIProvider
+
+    handles = {"pti_news": {"handle": "@PTI_News", "name": "PTI",
+                            "stream_column": "A", "trust_score": 95}}
+    tweets = TwtAPIProvider()._extract_tweets(_GRAPHQL_ENVELOPE, handles)
+    assert len(tweets) == 1, (
+        "the vendor's current envelope parsed to nothing — this is the shape "
+        "that left the X desk silently empty for three weeks")
+    t = tweets[0]
+    assert t.handle == "@PTI_News"
+    assert t.text == "News Alert! MPs have rights"
+    assert t.created_at.startswith("2026-11-27T08:00"), t.created_at
+
+
+def test_an_empty_normalized_block_does_not_swallow_the_payload():
+    """The precise fault: `_normalized.tweets` present but empty must not be
+    treated as the answer when the envelope below holds real tweets."""
+    from app.x.twtapi_provider import TwtAPIProvider
+
+    handles = {"pti_news": {"handle": "@PTI_News", "name": "PTI",
+                            "stream_column": "A", "trust_score": 95}}
+    assert TwtAPIProvider()._extract_tweets(_GRAPHQL_ENVELOPE, handles)
+    # and a populated _normalized still wins, as before
+    legacy_shape = {"_normalized": {"tweets": [{"result": {
+        "rest_id": "9", "legacy": {"full_text": "From the normalized block",
+                                   "created_at": "Fri Nov 27 08:00:46 +0000 2026"},
+        "core": {"user_results": {"result": {"core": {"screen_name": "PTI_News"}}}}}}]}}
+    out = TwtAPIProvider()._extract_tweets(legacy_shape, handles)
+    assert len(out) == 1 and out[0].text == "From the normalized block"

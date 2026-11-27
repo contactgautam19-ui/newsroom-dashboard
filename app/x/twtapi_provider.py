@@ -119,26 +119,52 @@ class TwtAPIProvider(XProvider):
                 avatar_url=avatar or "",
             ))
 
+        def add_result(res: dict, fallback_id=None) -> None:
+            """One X GraphQL tweet object, whichever envelope carried it."""
+            if res.get("__typename") == "TweetWithVisibilityResults":
+                res = res.get("tweet", {})
+            legacy = res.get("legacy", {})
+            user = (res.get("core", {}).get("user_results", {})
+                    .get("result", {}))
+            username = (user.get("core", {}).get("screen_name")
+                        or user.get("legacy", {}).get("screen_name") or "")
+            avatar = (user.get("avatar", {}).get("image_url")
+                      or user.get("legacy", {}).get("profile_image_url_https") or "")
+            add(res.get("rest_id") or fallback_id, legacy.get("full_text"),
+                legacy.get("created_at"), username, avatar)
+
         # TwtAPI's own normalization (verified live 2026-07-03): X GraphQL
-        # tweets under _normalized.tweets[].result with legacy fields
-        if isinstance(payload, dict) and isinstance(
-                payload.get("_normalized", {}).get("tweets"), list):
-            for entry in payload["_normalized"]["tweets"]:
-                res = (entry or {}).get("result", {})
-                if res.get("__typename") == "TweetWithVisibilityResults":
-                    res = res.get("tweet", {})
-                legacy = res.get("legacy", {})
-                user = (res.get("core", {}).get("user_results", {})
-                        .get("result", {}))
-                username = (user.get("core", {}).get("screen_name")
-                            or user.get("legacy", {}).get("screen_name") or "")
-                avatar = (user.get("avatar", {}).get("image_url")
-                          or user.get("legacy", {}).get("profile_image_url_https") or "")
-                add(res.get("rest_id") or entry.get("rest_id"),
-                    legacy.get("full_text"),
-                    legacy.get("created_at"),
-                    username, avatar)
+        # tweets under _normalized.tweets[].result with legacy fields.
+        # Only when it actually holds something: the vendor now sends the key
+        # present but empty, and testing `isinstance(..., list)` took this
+        # branch and returned nothing while the real tweets sat untouched in
+        # the raw timeline below. The X desk had been silently empty since
+        # 6 November — the refresh button spent its quota and imported zero.
+        normalized = (payload.get("_normalized") or {}).get("tweets") \
+            if isinstance(payload, dict) else None
+        if normalized:
+            for entry in normalized:
+                add_result((entry or {}).get("result", {}),
+                           (entry or {}).get("rest_id"))
             return tweets
+
+        # The raw X GraphQL search envelope, which is what the vendor returns
+        # now (verified live 2026-11-27): instructions carrying entries, each
+        # with itemContent.tweet_results.result in the same shape as above.
+        if isinstance(payload, dict):
+            timeline = (((payload.get("data") or {})
+                         .get("search_by_raw_query") or {})
+                        .get("search_timeline") or {}).get("timeline") or {}
+            instructions = timeline.get("instructions")
+            if isinstance(instructions, list):
+                for ins in instructions:
+                    for entry in (ins or {}).get("entries") or []:
+                        item = ((entry or {}).get("content") or {}).get("itemContent") or {}
+                        res = (item.get("tweet_results") or {}).get("result")
+                        if isinstance(res, dict):
+                            add_result(res)
+                if tweets:
+                    return tweets
 
         body = payload.get("data", payload) if isinstance(payload, dict) else payload
 
