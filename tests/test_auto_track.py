@@ -83,14 +83,52 @@ def test_a_story_that_keeps_running_opens_its_own_track():
 def test_loud_once_is_not_a_running_story():
     """The commonest false positive: one outlet shouting, never picked up."""
     with _Lane() as lane:
-        lane.signal("a", "Fire breaks out at shop in Delhi", still_running=False)
+        lane.signal("a", "Fire breaks out at shop in Delhi", outlets=2,
+                    still_running=False)
         assert lane.tracker.auto_track_from_signals()["opened"] == 0
         assert lane.tracks() == []
 
 
-def test_a_story_too_young_to_judge_is_left_alone():
+def test_breadth_counts_when_we_have_not_watched_long_enough():
+    """"Still being filed an hour on" needs two sightings an hour apart, and
+    since the schedule went away nothing looks that often: on 27 November
+    every signal showed a run of 0-18 minutes — the gap between visits —
+    while carrying six and eight outlets. A story on that many outlets is
+    running whether or not we were there to watch it."""
     with _Lane() as lane:
-        lane.signal("a", "Blast reported near market", started_min_ago=10)
+        lane.signal("wide", "Iran denies role in Kuwait drone attack",
+                    urgency=87, outlets=6, started_min_ago=12, still_running=True)
+        out = lane.tracker.auto_track_from_signals()
+        assert out["opened"] == 1, out
+        assert lane.tracks()[0]["label"].startswith("Iran denies")
+
+
+def test_breadth_alone_is_not_enough_without_urgency():
+    with _Lane() as lane:
+        lane.signal("w", "Routine advisory carried by everyone", urgency=50,
+                    outlets=9, started_min_ago=12)
+        assert lane.tracker.auto_track_from_signals()["opened"] == 0
+
+
+def test_a_narrow_story_still_has_to_prove_it_kept_running():
+    """Below the breadth bar, the original sustained test still applies."""
+    with _Lane() as lane:
+        lane.signal("n", "Something only four outlets took", urgency=90,
+                    outlets=4, started_min_ago=12, still_running=True)
+        assert lane.tracker.auto_track_from_signals()["opened"] == 0, \
+            "a narrow, barely-observed story was tracked on breadth it lacks"
+    with _Lane() as lane:
+        lane.signal("n", "Something only four outlets took", urgency=90,
+                    outlets=4, started_min_ago=120, still_running=True)
+        assert lane.tracker.auto_track_from_signals()["opened"] == 1
+
+
+def test_a_story_too_young_to_judge_is_left_alone():
+    """Narrow and brand new: nothing yet says it will run. (Broad and brand
+    new is a different case — see the breadth test below, where six outlets
+    inside ten minutes is itself the evidence.)"""
+    with _Lane() as lane:
+        lane.signal("a", "Blast reported near market", outlets=3, started_min_ago=10)
         assert lane.tracker.auto_track_from_signals()["opened"] == 0
 
 

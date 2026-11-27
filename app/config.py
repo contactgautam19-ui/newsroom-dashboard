@@ -107,6 +107,14 @@ AUTO_TRACK_MIN_MINUTES = _int("AUTO_TRACK_MIN_MINUTES", 60)   # ran at least thi
 # to buy on Dhanteras" had run 1,243 minutes across seven outlets and passed
 # every other test here.
 AUTO_TRACK_MAX_HOURS = _int("AUTO_TRACK_MAX_HOURS", 12)
+# The other way a story proves it is running. "Still being filed an hour on"
+# is measured by seeing the same headline on two scans an hour apart, which
+# only works while something scans every few minutes — and since the schedule
+# was removed in favour of warming on arrival, nothing does. On 27 November
+# every signal showed a run of 0-18 minutes, the gap between visits, while
+# carrying six and eight outlets: the stories were running, our clock was
+# not. Breadth is the evidence that does not depend on how often we look.
+AUTO_TRACK_WIDE_OUTLETS = _int("AUTO_TRACK_WIDE_OUTLETS", 6)
 AUTO_TRACK_MAX_PER_DAY = _int("AUTO_TRACK_MAX_PER_DAY", 6)    # so the panel cannot flood
 # How long a track may go without a new development before it is closed.
 # Opening was automatic and closing was not, so the panel only accumulated:

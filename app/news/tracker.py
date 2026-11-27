@@ -240,8 +240,20 @@ def auto_track_from_signals() -> dict:
                        - datetime.fromisoformat(str(r["first_seen"])))
             except ValueError:
                 continue
-            if min_run <= ran <= max_run and not _is_digest(r["title"]):
+            if _is_digest(r["title"]) or ran > max_run:
+                # The evergreen bound holds whichever way a story qualifies.
+                # Letting breadth skip it put the Dhanteras gold-price piece
+                # straight back: seven outlets, 1,243 minutes, syndicated all
+                # day and developing not at all.
+                continue
+            # Two ways to show a story is running, because only one of them
+            # survives without a frequent scan: that we have watched it keep
+            # being filed, or that it is broad enough that it plainly is.
+            kept_running = ran >= min_run
+            widely_carried = (r["outlets"] or 0) >= config.AUTO_TRACK_WIDE_OUTLETS
+            if kept_running or widely_carried:
                 r["ran_minutes"] = int(ran.total_seconds() / 60)
+                r["why"] = "kept running" if kept_running else "widely carried"
                 candidates.append(r)
 
     for sig in candidates:
