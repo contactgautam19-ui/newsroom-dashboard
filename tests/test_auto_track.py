@@ -323,6 +323,46 @@ def test_the_ceiling_is_held_and_the_quietest_go_first():
         assert DISTINCT_EVENTS[cap + 1] in survivors, "the freshest was retired"
 
 
+def test_an_editor_track_is_not_crowded_out_by_the_rule():
+    """Ranking the whole panel on recency evicted a story an editor had
+    chosen and that was still developing, to make room for one the rule had
+    opened minutes before. Going quiet still retires it; being outpaced by a
+    robot does not."""
+    with _Lane() as lane:
+        cap = lane.tracker.MAX_ACTIVE_TRACKS
+        now = datetime.now(timezone.utc)
+        with lane.db.connect() as con:
+            # the editor's pick: older last-development than every auto one
+            con.execute(
+                "INSERT INTO tracked_stories (label, query, created_at, "
+                "created_by, last_update_at, updates_count, auto) "
+                "VALUES (?,?,?,?,?,?,0)",
+                ("Editor's own running story", "q",
+                 (now - timedelta(days=20)).isoformat(), "editor",
+                 (now - timedelta(hours=3)).isoformat(), 109))
+            for i, title in enumerate(DISTINCT_EVENTS[:cap]):
+                con.execute(
+                    "INSERT INTO tracked_stories (label, query, created_at, "
+                    "created_by, last_update_at, updates_count, auto) "
+                    "VALUES (?,?,?,?,?,?,1)",
+                    (title, "q", now.isoformat(), "auto",
+                     (now - timedelta(minutes=5 + i)).isoformat(), 4))
+
+        lane.tracker.retire_stale(hours=24)
+        survivors = {t["label"] for t in lane.tracks()}
+        assert len(survivors) == cap
+        assert "Editor's own running story" in survivors, \
+            "the rule evicted a story the editor chose"
+
+
+def test_an_editor_track_that_goes_quiet_still_retires():
+    with _Lane() as lane:
+        lane.tracker.start(label="Editor pick that went nowhere",
+                           created_by="editor")
+        _age_track(lane, 1, opened_h=100, last_dev_h=40, updates=2)
+        assert lane.tracker.retire_stale(hours=24)["retired"] == 1
+
+
 def test_the_kill_switch_stops_it_dead():
     with _Lane() as lane:
         lane.signal("a", "Seven killed as building collapses in Delhi")

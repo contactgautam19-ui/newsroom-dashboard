@@ -333,11 +333,17 @@ def retire_stale(hours: int | None = None) -> dict:
         # of big stories in one hour, leaves more open than the panel is meant
         # to show and more searches than it is meant to cost; the quietest go
         # first, so what survives is what is still moving.
+        # Editor-opened tracks are kept ahead of automatic ones. Ranking the
+        # whole panel on recency alone evicted a story an editor had chosen
+        # and that was still developing — 109 updates, the last three hours
+        # earlier — to make room for one the rule had opened ten minutes
+        # before. Crowding out somebody's deliberate choice is not the
+        # ceiling's job; going quiet still retires it on the clock above.
         over = con.execute(
             "SELECT id, label, updates_count, "
             "       COALESCE(last_update_at, created_at) AS went_quiet "
             "FROM tracked_stories WHERE active = 1 "
-            "ORDER BY COALESCE(last_update_at, created_at) DESC "
+            "ORDER BY auto ASC, COALESCE(last_update_at, created_at) DESC "
             "LIMIT ? OFFSET ?", (1000, MAX_ACTIVE_TRACKS)).fetchall()
         for r in db.rows_to_dicts(over):
             con.execute("UPDATE tracked_stories SET active = 0 WHERE id = ?",
