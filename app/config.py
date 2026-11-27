@@ -115,12 +115,16 @@ AUTO_TRACK_MAX_HOURS = _int("AUTO_TRACK_MAX_HOURS", 12)
 # carrying six and eight outlets: the stories were running, our clock was
 # not. Breadth is the evidence that does not depend on how often we look.
 AUTO_TRACK_WIDE_OUTLETS = _int("AUTO_TRACK_WIDE_OUTLETS", 6)
-AUTO_TRACK_MAX_PER_DAY = _int("AUTO_TRACK_MAX_PER_DAY", 6)    # so the panel cannot flood
+AUTO_TRACK_MAX_PER_DAY = _int("AUTO_TRACK_MAX_PER_DAY", 4)    # so the panel cannot flood
 # How long a track may go without a new development before it is closed.
 # Opening was automatic and closing was not, so the panel only accumulated:
 # by 27 November every slot was held by a story opened three weeks earlier
 # and nothing current could get in behind them.
 TRACK_RETIRE_HOURS = _int("TRACK_RETIRE_HOURS", 24)
+# How many tracks may be open at once. Each one is a search every time the
+# desk is warmed, so the ceiling is a running cost as much as a reading
+# problem — and a panel of twelve is one nobody reads to the bottom of.
+TRACK_MAX_ACTIVE = _int("TRACK_MAX_ACTIVE", 6)
 AUTO_TRACK_PER_SCAN = _int("AUTO_TRACK_PER_SCAN", 2)          # each costs a backfill search
 
 # Ranking / broker thresholds (from the PRD and Master Prompt)

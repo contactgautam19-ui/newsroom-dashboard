@@ -32,7 +32,11 @@ from app import config, db, events
 log = logging.getLogger("newsroom.tracker")
 
 SEARCH_TIMEOUT = 12
-MAX_ACTIVE_TRACKS = 12        # each costs one HTTP request per scan
+# Each active track costs one search every time the desk is warmed, so this
+# is a running cost as well as a reading problem: twelve at once was more
+# than anyone scanned and twice the searches. Six is a panel an editor takes
+# in at a glance.
+MAX_ACTIVE_TRACKS = config.TRACK_MAX_ACTIVE
 RESULTS_PER_CHECK = 60
 
 # A new track must open on the story so far, not on an empty panel. The
@@ -324,6 +328,24 @@ def retire_stale(hours: int | None = None) -> dict:
             retired.append({"id": r["id"], "label": r["label"],
                             "quiet_since": r["went_quiet"],
                             "updates": r["updates_count"] or 0})
+
+        # Hold the ceiling as well as the clock. Lowering the cap, or a burst
+        # of big stories in one hour, leaves more open than the panel is meant
+        # to show and more searches than it is meant to cost; the quietest go
+        # first, so what survives is what is still moving.
+        over = con.execute(
+            "SELECT id, label, updates_count, "
+            "       COALESCE(last_update_at, created_at) AS went_quiet "
+            "FROM tracked_stories WHERE active = 1 "
+            "ORDER BY COALESCE(last_update_at, created_at) DESC "
+            "LIMIT ? OFFSET ?", (1000, MAX_ACTIVE_TRACKS)).fetchall()
+        for r in db.rows_to_dicts(over):
+            con.execute("UPDATE tracked_stories SET active = 0 WHERE id = ?",
+                        (r["id"],))
+            retired.append({"id": r["id"], "label": r["label"],
+                            "quiet_since": r["went_quiet"],
+                            "updates": r["updates_count"] or 0,
+                            "reason": "over the ceiling"})
     for t in retired:
         log.info("retired tracked story %s (quiet since %s)", t["id"], t["quiet_since"])
     return {"retired": len(retired), "tracks": retired}

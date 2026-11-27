@@ -169,6 +169,9 @@ DISTINCT_EVENTS = [
     "Train derails near Kharagpur, twelve injured",
     "Finance minister resigns over audit findings",
     "Blast at fireworks unit in Sivakasi kills four",
+    "Ferry runs aground off Kochi harbour, crew rescued",
+    "Assembly passes bill on land acquisition in Jaipur",
+    "Bridge girder falls on highway near Nagpur",
 ]
 
 
@@ -287,6 +290,37 @@ def test_retiring_frees_the_slot_for_a_current_story():
         assert lane.tracker.auto_track_from_signals()["opened"] == 1
         labels = [t["label"] for t in lane.tracks()]
         assert labels == ["Seven killed as building collapses in Shahdara"]
+
+
+def test_the_ceiling_is_held_and_the_quietest_go_first():
+    """Each open track is a search every warm, so the ceiling is a running
+    cost. Lowering it must take effect on the next pass rather than waiting
+    for every surplus track to fall quiet on its own."""
+    with _Lane() as lane:
+        cap = lane.tracker.MAX_ACTIVE_TRACKS
+        # start() refuses past the ceiling, so the surplus is written
+        # straight in — which is the real case: a cap lowered underneath
+        # tracks that were opened when it was higher.
+        now = datetime.now(timezone.utc)
+        with lane.db.connect() as con:
+            for i, title in enumerate(DISTINCT_EVENTS[:cap + 2]):
+                con.execute(
+                    "INSERT INTO tracked_stories (label, query, created_at, "
+                    "created_by, last_update_at, updates_count, auto) "
+                    "VALUES (?,?,?,?,?,?,1)",
+                    (title, "q", (now - timedelta(hours=5)).isoformat(), "auto",
+                     # the later ones were heard from more recently
+                     (now - timedelta(hours=cap + 2 - i)).isoformat(), 3))
+        assert len(lane.tracks()) == cap + 2
+
+        lane.tracker.retire_stale(hours=24)
+        left = lane.tracks()
+        assert len(left) == cap, f"ceiling not held: {len(left)} open"
+        # the two quietest are the ones that went
+        survivors = {t["label"] for t in left}
+        assert DISTINCT_EVENTS[0] not in survivors
+        assert DISTINCT_EVENTS[1] not in survivors
+        assert DISTINCT_EVENTS[cap + 1] in survivors, "the freshest was retired"
 
 
 def test_the_kill_switch_stops_it_dead():
