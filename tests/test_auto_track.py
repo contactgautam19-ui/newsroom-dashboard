@@ -190,6 +190,67 @@ def test_a_real_running_story_survives_both_bounds():
         assert lane.tracker.auto_track_from_signals()["opened"] == 1
 
 
+def _age_track(lane, tid, *, opened_h, last_dev_h=None, updates=0):
+    """Backdate a track so it looks like it has been sitting there."""
+    now = datetime.now(timezone.utc)
+    opened = (now - timedelta(hours=opened_h)).isoformat()
+    last = None if last_dev_h is None else (now - timedelta(hours=last_dev_h)).isoformat()
+    with lane.db.connect() as con:
+        con.execute("UPDATE tracked_stories SET created_at=?, last_update_at=?, "
+                    "updates_count=? WHERE id=?", (opened, last, updates, tid))
+
+
+def test_a_track_that_stopped_developing_is_closed():
+    """Opening was automatic and closing was not, so twelve slots filled with
+    one week in November and nothing current could get in behind them."""
+    with _Lane() as lane:
+        lane.tracker.start(label="Gold on Dhanteras: what to buy", created_by="auto")
+        _age_track(lane, 1, opened_h=500, last_dev_h=150, updates=76)
+        out = lane.tracker.retire_stale(hours=24)
+        assert out["retired"] == 1, out
+        assert lane.tracks() == [], "the quiet track is still holding a slot"
+
+
+def test_a_track_still_developing_is_left_alone():
+    with _Lane() as lane:
+        lane.tracker.start(label="Delhi building collapse", created_by="auto")
+        _age_track(lane, 1, opened_h=500, last_dev_h=2, updates=502)
+        assert lane.tracker.retire_stale(hours=24)["retired"] == 0
+        assert len(lane.tracks()) == 1, "a live story was retired"
+
+
+def test_a_track_that_never_found_anything_is_judged_on_when_it_opened():
+    """last_update_at is null when a standing search has never hit. Without
+    the fallback to created_at such a track outlives everything."""
+    with _Lane() as lane:
+        lane.tracker.start(label="Something that never developed", created_by="auto")
+        _age_track(lane, 1, opened_h=72, last_dev_h=None, updates=0)
+        assert lane.tracker.retire_stale(hours=24)["retired"] == 1
+
+    with _Lane() as lane:
+        lane.tracker.start(label="Opened minutes ago, nothing yet", created_by="auto")
+        _age_track(lane, 1, opened_h=1, last_dev_h=None, updates=0)
+        assert lane.tracker.retire_stale(hours=24)["retired"] == 0, \
+            "a track opened an hour ago was closed before it had a chance"
+
+
+def test_retiring_frees_the_slot_for_a_current_story():
+    """The point of the whole thing: a full panel of dead tracks must not
+    block a story that is running right now."""
+    with _Lane() as lane:
+        for i in range(lane.tracker.MAX_ACTIVE_TRACKS):
+            lane.tracker.start(label=f"Stale story number {i} from weeks ago",
+                               created_by="auto")
+            _age_track(lane, i + 1, opened_h=500, last_dev_h=200, updates=5)
+        lane.signal("live", "Seven killed as building collapses in Shahdara")
+        # full panel: nothing can be opened
+        assert lane.tracker.auto_track_from_signals()["opened"] == 0
+        lane.tracker.retire_stale(hours=24)
+        assert lane.tracker.auto_track_from_signals()["opened"] == 1
+        labels = [t["label"] for t in lane.tracks()]
+        assert labels == ["Seven killed as building collapses in Shahdara"]
+
+
 def test_the_kill_switch_stops_it_dead():
     with _Lane() as lane:
         lane.signal("a", "Seven killed as building collapses in Delhi")

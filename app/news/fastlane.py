@@ -331,6 +331,11 @@ def run_fast_scan(promote: bool = True) -> dict:
     # its own track. Runs after check_all so a track opened here backfills
     # once, here, rather than twice in the same scan.
     try:
+        # Close the quiet ones first. Opening was automatic and closing was
+        # not, so the twelve slots filled with stories from one week in
+        # November and nothing current could get in behind them. Retiring
+        # before opening means a slot freed this scan is usable this scan.
+        stats["retired"] = tracker.retire_stale()
         stats["auto_track"] = tracker.auto_track_from_signals()
     except Exception as exc:
         log.warning("auto-track failed: %s", exc)

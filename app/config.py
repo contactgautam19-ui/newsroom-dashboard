@@ -108,6 +108,11 @@ AUTO_TRACK_MIN_MINUTES = _int("AUTO_TRACK_MIN_MINUTES", 60)   # ran at least thi
 # every other test here.
 AUTO_TRACK_MAX_HOURS = _int("AUTO_TRACK_MAX_HOURS", 12)
 AUTO_TRACK_MAX_PER_DAY = _int("AUTO_TRACK_MAX_PER_DAY", 6)    # so the panel cannot flood
+# How long a track may go without a new development before it is closed.
+# Opening was automatic and closing was not, so the panel only accumulated:
+# by 27 November every slot was held by a story opened three weeks earlier
+# and nothing current could get in behind them.
+TRACK_RETIRE_HOURS = _int("TRACK_RETIRE_HOURS", 24)
 AUTO_TRACK_PER_SCAN = _int("AUTO_TRACK_PER_SCAN", 2)          # each costs a backfill search
 
 # Ranking / broker thresholds (from the PRD and Master Prompt)

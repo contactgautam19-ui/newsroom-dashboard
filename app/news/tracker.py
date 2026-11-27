@@ -280,6 +280,43 @@ def auto_track_from_signals() -> dict:
             "considered": considered, "skipped": skipped, "today": today}
 
 
+def retire_stale(hours: int | None = None) -> dict:
+    """Close tracks that have stopped developing.
+
+    Opening a track was automatic and closing one was not, so they only ever
+    accumulated: by 27 November all twelve slots were held by stories opened
+    on the 6th, four of them with no new development for three days or more,
+    and one — a Dhanteras gold-price piece — for six. The ceiling meant
+    nothing current could be opened behind them, so the panel aged into a
+    record of one week in November and stayed there.
+
+    A standing search that has returned nothing for a day is not following a
+    story any more, it is holding a slot. Retiring is reversible: the updates
+    stay on file and an editor can start the same track again.
+    """
+    cutoff = (datetime.now(timezone.utc)
+              - timedelta(hours=hours or config.TRACK_RETIRE_HOURS)).isoformat()
+    retired = []
+    with db.connect() as con:
+        rows = con.execute(
+            # a track with no developments at all is judged on when it opened,
+            # or one that never found anything would sit there for ever
+            "SELECT id, label, auto, updates_count, "
+            "       COALESCE(last_update_at, created_at) AS went_quiet "
+            "FROM tracked_stories WHERE active = 1 "
+            "AND COALESCE(last_update_at, created_at) < ?",
+            (cutoff,)).fetchall()
+        for r in db.rows_to_dicts(rows):
+            con.execute("UPDATE tracked_stories SET active = 0 WHERE id = ?",
+                        (r["id"],))
+            retired.append({"id": r["id"], "label": r["label"],
+                            "quiet_since": r["went_quiet"],
+                            "updates": r["updates_count"] or 0})
+    for t in retired:
+        log.info("retired tracked story %s (quiet since %s)", t["id"], t["quiet_since"])
+    return {"retired": len(retired), "tracks": retired}
+
+
 def start(label: str, query: str = "", story_id: int | None = None,
           created_by: str = "editor", auto: bool = False) -> dict:
     """Begin tracking. Returns the track, with its first developments already in."""
